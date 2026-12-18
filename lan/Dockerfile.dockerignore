@@ -1,0 +1,12 @@
+**
+!CMakeLists.txt
+!src/
+!src/**
+!tests/
+!tests/unit/
+!tests/unit/**
+!tests/integration/
+!tests/integration/**
+!database/
+!database/queries/
+!database/queries/*.sql

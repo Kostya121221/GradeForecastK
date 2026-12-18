@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /usr/lib/gradeforecast
+unset GF_URL GF_CA_FILE GF_PROFILE
+export GF_PRIVATE_EXPORTS=1 QT_QPA_PLATFORM=xcb QT_PLUGIN_PATH="$PWD/plugins" LD_LIBRARY_PATH="$PWD/lib"
+exec ./gf_client "$@"

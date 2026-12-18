@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+if ! id gf-journal >/dev/null 2>&1; then
+    adduser --system --group --no-create-home --home /nonexistent --shell /usr/sbin/nologin gf-journal
+fi
+test "$(id -u gf-journal)" -gt 0
+test "$(id -g gf-journal)" -gt 0
+install -d -m 755 /var/lib/gradeforecast
+install -d -m 700 /var/lib/gradeforecast/private /var/lib/gradeforecast/backups
+systemctl daemon-reload
+if systemctl is-enabled --quiet gradeforecast.service; then
+    systemctl restart gradeforecast.service
+fi

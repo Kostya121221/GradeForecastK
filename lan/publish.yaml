@@ -1,0 +1,4 @@
+services:
+  server:
+    ports:
+      - "${GF_HOST:?}:8443:8443"

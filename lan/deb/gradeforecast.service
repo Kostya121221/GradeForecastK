@@ -1,0 +1,18 @@
+[Unit]
+Description=GradeForecast LAN
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/gradeforecast/address
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gradeforecast-server/control up
+ExecStopPost=/usr/lib/gradeforecast-server/control down
+TimeoutStartSec=240
+TimeoutStopSec=90
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

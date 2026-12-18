@@ -1,0 +1,85 @@
+#!/bin/bash -p
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8
+umask 077
+cd /usr/lib/gradeforecast-server
+[[ $EUID == 0 ]] || exit 1
+source ./common.sh
+state=/var/lib/gradeforecast
+volume=gradeforecast_desktop_data
+fail() { echo "$1" >&2; exit 1; }
+[[ $# == 2 && ( "$1" == check || "$1" == restore ) && "$2" == /* && -f "$2" && ! -L "$2" ]] ||
+    fail "Укажите check или restore и полный путь к своей копии .gpg."
+exec 8>"$state/operation.lock"
+flock -n 8 || fail "Дождитесь окончания операции с сервером."
+docker info >/dev/null
+if [[ "$1" == restore ]] && { [[ -e "$state/address" || -e "$state/initialized" || -e "$GF_SECRETS/provisioned" ]] ||
+        docker volume inspect "$volume" >/dev/null 2>&1; }; then
+    fail "Восстановление разрешено только на новом сервере до первого запуска."
+fi
+if [[ -t 0 ]]; then
+    read -r -s -p "Пароль резервной копии: " pass
+    echo
+else
+    IFS= read -r pass
+fi
+[[ -n "$pass" ]] || fail "Введите пароль."
+image=$(cat postgres.id)
+docker image inspect "$image" >/dev/null 2>&1 || docker load -i images.tar.gz
+tmp=$(mktemp -d "$state/.recovery.XXXXXXXX")
+box=
+cleanup() {
+    if [[ -n "$box" ]]; then docker rm -f -v "$box" >/dev/null || true; fi
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+openssl rand -hex 32 > "$tmp/postgres-password"
+openssl rand -hex 32 > "$tmp/app-password"
+box=$(docker run -d --network none --pull never --tmpfs /run/private:mode=0755 \
+    -e POSTGRES_DB=gradeforecast -e POSTGRES_PASSWORD_FILE=/run/private/postgres-password \
+    -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
+    -v "$tmp:/run/input:ro" -v "$PWD/db-entry.sh:/opt/gf/db-entry.sh:ro" \
+    --entrypoint /bin/sh "$image" /opt/gf/db-entry.sh)
+for attempt in {1..60}; do
+    if docker exec "$box" pg_isready -h 127.0.0.1 -U postgres -d gradeforecast >/dev/null; then break; fi
+    sleep 1
+done
+db() {
+    docker exec -i "$box" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d gradeforecast "$@"
+}
+db < role.sql
+gpg --batch --pinentry-mode loopback --passphrase-fd 3 --no-symkey-cache --decrypt "$2" 3<<<"$pass" |
+    docker exec -i "$box" pg_restore -U postgres -d gradeforecast --single-transaction --exit-on-error
+unset pass
+[[ "$(db -c "SELECT count(*) FROM gf.accounts WHERE role='admin'")" == 1 ]] || fail "В журнале нет администратора."
+db -c "SELECT 'Курсов ' || (SELECT count(*) FROM gf.courses) ||
+       ', зачислений ' || (SELECT count(*) FROM gf.enrollments) ||
+       ', действий ' || (SELECT count(*) FROM gf.audit)"
+if [[ "$1" == check ]]; then
+    echo "Копия проверена в изолированном PostgreSQL."
+    exit 0
+fi
+source_volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$box")
+[[ "$source_volume" =~ ^[0-9a-f]{64}$ ]] || fail "Не найден временный том."
+docker stop -t 60 "$box" >/dev/null
+[[ "$(docker inspect -f '{{.State.ExitCode}}' "$box")" == 0 ]] || fail "PostgreSQL завершился с ошибкой."
+token=$(openssl rand -hex 16)
+docker volume create --label "gf.restore=$token" --label com.docker.compose.project=gradeforecast_desktop \
+    --label com.docker.compose.volume=data "$volume" >/dev/null
+[[ "$(docker volume inspect -f '{{index .Labels "gf.restore"}}' "$volume")" == "$token" ]] || fail "Том уже существует."
+export GF_HOST=127.0.0.1
+touch "$state/recovery-in-progress"
+prepare
+install -m 600 "$tmp/app-password" "$tmp/postgres-password" "$GF_SECRETS/"
+touch "$GF_SECRETS/initialized" "$state/initialized"
+docker run --rm --network none --pull never --entrypoint /bin/sh \
+    -v "$source_volume:/source:ro" -v "$volume:/var/lib/postgresql/data" "$image" -ec '
+    cd /var/lib/postgresql/data
+    test -z "$(ls -A)"
+    cp -a /source/. .
+    chown postgres:postgres .
+    chmod 700 .
+    touch gf-ready
+'
+rm -- "$state/recovery-in-progress"
+echo "Копия восстановлена. Запустите GradeForecast Server и выдайте новый файл подключения."

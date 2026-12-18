@@ -1,0 +1,140 @@
+#!/bin/bash -p
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8
+umask 077
+cd /usr/lib/gradeforecast-server
+[[ $EUID == 0 ]] || exit 1
+source ./common.sh
+state=/var/lib/gradeforecast
+private=$GF_SECRETS
+unit=gradeforecast.service
+fail() { echo "$1" >&2; exit 1; }
+compose() {
+    GF_SECRETS="$state/runtime" docker compose -p gradeforecast_desktop -f compose.yaml -f publish.yaml "$@"
+}
+address() {
+    [[ -s "$state/address" ]] || fail "Сначала выберите адрес и запустите сервер."
+    GF_HOST=$(cat "$state/address")
+    check_ip "$GF_HOST" || fail "Неверный адрес сервера."
+    export GF_HOST
+}
+lock() {
+    exec 8>"$state/operation.lock"
+    flock -n 8 || fail "Дождитесь завершения предыдущей операции с сервером."
+}
+check_port() {
+    local sockets ports
+    sockets=$(ss -H -ltn 'sport = :8443')
+    ports=$(docker ps --format '{{.Ports}}')
+    if awk -v target="$1:8443" '$4==target || $4=="0.0.0.0:8443" || $4=="*:8443" {busy=1} END{exit !busy}' <<<"$sockets" ||
+       awk -v target="$1:8443" '{for(i=1;i<=NF;i++){split($i,p,"->"); if(p[1]==target || p[1]=="0.0.0.0:8443") busy=1}} END{exit !busy}' <<<"$ports"; then
+        fail "На выбранном адресе порт 8443 занят. Настройки сервера сохранены без изменений."
+    fi
+}
+rollback() {
+    local item failed=0
+    systemctl stop "$unit" || failed=1
+    for item in "${files[@]}"; do
+        if [[ -f "$saved/$item" ]]; then
+            if ! cp -p "$saved/$item" "$state/$item.restore" || ! mv -fT "$state/$item.restore" "$state/$item"; then
+                failed=1
+            fi
+        else
+            rm -f -- "$state/$item" || failed=1
+        fi
+    done
+    systemctl reset-failed "$unit" 2>/dev/null || true
+    if (( ! enabled )) && systemctl is-enabled --quiet "$unit"; then systemctl disable "$unit" || failed=1; fi
+    if (( active && ! failed )); then systemctl start "$unit" || failed=1; fi
+    if (( failed )); then
+        trap - EXIT
+        echo "Не удалось восстановить прежнее состояние. Проверьте службу gradeforecast.service. Прежние настройки в $saved." >&2
+        return 1
+    fi
+    echo "Запуск не удался. Прежние настройки и состояние службы восстановлены." >&2
+}
+case "${1:-}" in
+    start)
+        [[ $# == 2 ]] && check_ip "$2" || fail "Нужен адрес локальной сети."
+        ip -4 -o addr show | awk '{split($4,a,"/");print a[1]}' | grep -Fxq "$2" || fail "Адрес не принадлежит этому компьютеру."
+        docker info >/dev/null 2>&1 || fail "Проверьте установку и запуск Docker Engine."
+        docker compose version >/dev/null 2>&1 || fail "Нужен Docker Compose v2."
+        lock
+        active=0
+        enabled=0
+        if systemctl is-active --quiet "$unit"; then active=1; fi
+        if systemctl is-enabled --quiet "$unit"; then enabled=1; fi
+        if (( ! active )) || [[ ! -s "$state/address" || "$(<"$state/address")" != "$2" ]]; then
+            check_port "$2"
+        fi
+        files=(address GradeForecast.gfconfig private/address private/server.key private/server.crt runtime/server.key runtime/server.crt)
+        saved=$(mktemp -d "$state/.start.XXXXXXXX")
+        trap 'rm -rf -- "$saved"' EXIT
+        mkdir "$saved/private" "$saved/runtime"
+        for item in "${files[@]}"; do
+            if [[ -f "$state/$item" ]]; then cp -p "$state/$item" "$saved/$item"; fi
+        done
+        printf '%s\n' "$2" > "$state/address.new"
+        mv -T "$state/address.new" "$state/address"
+        if ! systemctl restart "$unit" || ! systemctl enable "$unit"; then
+            rollback
+            exit 1
+        fi
+        ;;
+    stop)
+        lock
+        systemctl stop "$unit"
+        systemctl disable "$unit"
+        ;;
+    up)
+        [[ ! -e "$state/recovery-in-progress" ]] || fail "Восстановление не завершено. Проверьте копию на чистом сервере."
+        address
+        if [[ "$(docker image inspect -f '{{.Id}}' gradeforecast-srv:3.2.2 2>/dev/null || true)" != "$(cat server.id)" ||
+              "$(docker image inspect -f '{{.Id}}' gradeforecast-pg:17 2>/dev/null || true)" != "$(cat postgres.id)" ]]; then
+            docker load -i images.tar.gz
+        fi
+        if [[ ! -f "$private/provisioned" ]] && docker volume inspect gradeforecast_desktop_data >/dev/null 2>&1; then
+            fail "Для существующего журнала необходимо восстановить секреты."
+        fi
+        if [[ -f "$state/initialized" || -f "$private/initialized" ]] && ! docker volume inspect gradeforecast_desktop_data >/dev/null 2>&1; then
+            fail "Не найден том с журналом. Восстановите резервную копию."
+        fi
+        prepare
+        install -d -m 700 "$state/runtime"
+        for f in app.pgpass ca.crt server.key server.crt setup-code; do
+            install -m 600 -o "$GF_UID" -g "$GF_GID" "$private/$f" "$state/runtime/$f"
+        done
+        for f in postgres-password app-password; do
+            install -m 600 "$private/$f" "$state/runtime/$f"
+        done
+        compose up -d --wait --no-build --pull never --force-recreate db server
+        touch "$state/initialized" "$private/initialized"
+        cat "$private/address" "$private/ca.crt" > "$state/public.new"
+        chmod 644 "$state/public.new"
+        mv -T "$state/public.new" "$state/GradeForecast.gfconfig"
+        ;;
+    down)
+        address
+        compose stop server db
+        ;;
+    code)
+        systemctl is-active --quiet "$unit" || fail "Сначала запустите сервер."
+        cat "$private/setup-code"
+        ;;
+    backup)
+        lock
+        address
+        systemctl is-active --quiet "$unit" || fail "Запустите сервер."
+        IFS= read -r pass
+        [[ ${#pass} -ge 12 && ${#pass} -le 128 ]] || fail "Пароль копии должен содержать от 12 до 128 символов."
+        dest=$(mktemp -d "$state/backups/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+        file="$dest/gradeforecast.dump.gpg"
+        compose exec -T db pg_dump -Fc -U postgres -d gradeforecast |
+            gpg --batch --pinentry-mode loopback --passphrase-fd 3 --no-symkey-cache --symmetric --cipher-algo AES256 --output "$file.part" 3<<<"$pass"
+        gpg --batch --pinentry-mode loopback --passphrase-fd 3 --no-symkey-cache --decrypt "$file.part" 3<<<"$pass" |
+            compose exec -T db pg_restore --list >/dev/null
+        mv -T "$file.part" "$file"
+        printf '%s\n' "$file"
+        ;;
+    *) exit 2 ;;
+esac
