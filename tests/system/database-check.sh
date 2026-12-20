@@ -8,6 +8,8 @@ pg psql -U postgres -d gradeforecast -X -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 BEGIN
     IF (SELECT count(*) FROM pg_extension WHERE extname='pgcrypto') <> 1
+        OR (SELECT count(*) FROM gf.accounts WHERE role='admin') <> 2
+        OR (SELECT count(*) FROM gf.accounts WHERE initial_admin) <> 1
         OR EXISTS(SELECT FROM gf.accounts WHERE hash !~ '^\$2a\$11\$')
         OR EXISTS(SELECT hash FROM gf.accounts GROUP BY hash HAVING count(*) > 1)
     THEN RAISE EXCEPTION 'Проверьте расширение, формат хеша и соль';

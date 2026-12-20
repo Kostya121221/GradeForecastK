@@ -51,7 +51,7 @@ db < role.sql
 gpg --batch --pinentry-mode loopback --passphrase-fd 3 --no-symkey-cache --decrypt "$2" 3<<<"$pass" |
     docker exec -i "$box" pg_restore -U postgres -d gradeforecast --single-transaction --exit-on-error
 unset pass
-[[ "$(db -c "SELECT count(*) FROM gf.accounts WHERE role='admin'")" == 1 ]] || fail "В журнале нет администратора."
+[[ "$(db -c "SELECT count(*) FROM gf.accounts WHERE role='admin' AND enabled")" -ge 1 ]] || fail "В журнале нет администратора."
 db -c "SELECT 'Курсов ' || (SELECT count(*) FROM gf.courses) ||
        ', зачислений ' || (SELECT count(*) FROM gf.enrollments) ||
        ', действий ' || (SELECT count(*) FROM gf.audit)"

@@ -389,7 +389,7 @@ void auditRepeat(Client& admin,Client& teacher) {
     save(id,{mark(0),pending,pending});
     check(graded==journal(teacher,id),"Повтор баллов вызвал конфликт");
     denied(teacher,"savePlan",request(teacher,id,{{"plan",single}}));
-    std::cout<<"Пустая строка сохраняет правку плана, ноль блокирует её, повтор не меняет версию."<<std::endl;
+    std::cout<<"Пустая строка сохраняет правку плана, ноль блокирует её, повтор не меняет журнал."<<std::endl;
     checkScoreDialog(teacher,id);
     check(self(id)["earned"]==17,"Студент не видит сохранённый результат");
     auto archived=[&](int courseId) {
@@ -515,7 +515,7 @@ void auditRepeat(Client& admin,Client& teacher) {
     for(int i=1;i<=51;++i) {
         member["login"]=QString("bulk%1").arg(i);
         member["code"]=QString("B%1").arg(i,3,10,QChar('0'));
-        member["name"]=QString("Учебный студент %1").arg(i);
+        member["name"]="Учебный студент";
         member["password"]=i==1?password.left(10):i==2?password.repeated(4).left(72):secret();
         pack.append(member);
     }
@@ -555,11 +555,11 @@ void auditRepeat(Client& admin,Client& teacher) {
     auto stale=request(teacher,id,{{"rows",all}});
     teacher.call("saveAttendanceBatch",stale);
     auto latest=journal(teacher,id);
-    check(rev==latest["revision"].toInt(),"Неизменённые отметки сменили версию");
-    std::cout<<"Повтор тех же отметок посещаемости сохраняет версию журнала."<<std::endl;
+    check(rev==latest["revision"].toInt(),"Повторная запись изменила журнал");
+    std::cout<<"Повтор тех же отметок посещаемости не меняет журнал."<<std::endl;
     check(large["rows"]==latest["rows"],"Повтор тех же отметок изменил значения");
     auto nextPassword=secret();
-    admin.call("addUser",{{"login","successor"},{"name","Преемник"},{"role","teacher"},{"password",nextPassword}});
+    admin.call("addUser",{{"login","successor"},{"name","Преемник Пётр"},{"role","teacher"},{"password",nextPassword}});
     Client successor;
     login(successor,"successor",secret(),"teacher",nextPassword);
     denied(successor,"journal",{{"course",id}});

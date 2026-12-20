@@ -30,4 +30,4 @@ printf 'Сервер доступен по адресу https://%s:8443\nКод 
 openssl x509 -in "$GF_SECRETS/ca.crt" -noout -fingerprint -sha256
 mkdir -p ../dist
 cat "$GF_SECRETS/address" "$GF_SECRETS/ca.crt" > ../dist/GradeForecast.gfconfig
-echo "Для установленного клиента 3.1 передайте dist/GradeForecast.gfconfig и сверьте отпечаток."
+echo "Для установленного клиента передайте dist/GradeForecast.gfconfig и сверьте отпечаток."

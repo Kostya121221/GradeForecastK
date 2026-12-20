@@ -1,4 +1,6 @@
 #include "academic.h"
+#include "analysis.h"
+#include "input.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -6,18 +8,15 @@ using namespace Journal;
 
 namespace
 {
-const QStringList types{"Лабораторная",   "Практическая", "Контрольная", "Тест",
-                        "Индивидуальная", "Курсовая",     "Экзамен",     "Другое"};
-
 void addWork(QTableWidget* table, bool exam, const Work& work)
 {
     require(table->rowCount() < 30, "Допускается до 30 работ.");
     int i = appendRow(table, {});
     QLineEdit* name = new QLineEdit(work.name);
     name->setMinimumWidth(210);
-    name->setMaxLength(120);
+    name->setPlaceholderText("Лабораторная № 1");
     table->setCellWidget(i, 0, name);
-    QStringList options = types;
+    QStringList options = Input::workTypes();
     if (!exam)
     {
         options.removeAll("Экзамен");
@@ -27,7 +26,6 @@ void addWork(QTableWidget* table, bool exam, const Work& work)
     table->setCellWidget(i, 2, maximum);
     QLineEdit* due = new QLineEdit(work.due.toString(Qt::ISODate));
     due->setPlaceholderText("Без срока");
-    due->setMaxLength(10);
     table->setCellWidget(i, 3, due);
     QCheckBox* required = new QCheckBox("Да");
     required->setChecked(work.required);
@@ -41,14 +39,15 @@ void addWork(QTableWidget* table, bool exam, const Work& work)
 
 QJsonObject readWork(QTableWidget* table, int row)
 {
-    QString name = static_cast<QLineEdit*>(table->cellWidget(row, 0))->text().trimmed();
+    QString name = static_cast<QLineEdit*>(table->cellWidget(row, 0))->text();
     QString type = static_cast<QComboBox*>(table->cellWidget(row, 1))->currentText();
     int maximum = static_cast<QSpinBox*>(table->cellWidget(row, 2))->value();
-    QString date = static_cast<QLineEdit*>(table->cellWidget(row, 3))->text().trimmed();
+    QString date = static_cast<QLineEdit*>(table->cellWidget(row, 3))->text();
     bool required = static_cast<QCheckBox*>(table->cellWidget(row, 4))->isChecked();
 
-    require(!name.isEmpty(), "Укажите название работы.");
-    require(date.isEmpty() || QDate::fromString(date, Qt::ISODate).isValid(), "Проверьте срок сдачи.");
+    name = Input::workName(name);
+    require(date.isEmpty() || QDate::fromString(date, Qt::ISODate).toString(Qt::ISODate) == date,
+            "Проверьте срок сдачи. Формат даты — ГГГГ-ММ-ДД.");
     QJsonObject work{{"name", name}, {"type", type}, {"max", maximum}, {"due", date}, {"required", required}};
     if (required)
     {
@@ -139,7 +138,16 @@ void Academic::editPlan()
         QJsonArray items;
         for (int i = 0; i < table->rowCount(); ++i)
         {
-            items.append(readWork(table, i));
+            try
+            {
+                items.append(readWork(table, i));
+            }
+            catch (const std::exception& error)
+            {
+                table->selectRow(i);
+                throw std::invalid_argument(QString("Строка %1. %2").arg(i + 1)
+                                                .arg(QString::fromUtf8(error.what())).toStdString());
+            }
         }
         require(items.size() > 0, "Добавьте работу в план.");
         QJsonObject settings{{"works", items}, {"pass", pass->value()}};
@@ -148,6 +156,6 @@ void Academic::editPlan()
             settings["good"] = good->value();
             settings["excellent"] = best->value();
         }
-        updateData("savePlan", {{"plan", settings}});
+        updateData("savePlan", {{"plan", checkedPlan(settings, exam())}});
     });
 }

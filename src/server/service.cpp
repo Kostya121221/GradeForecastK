@@ -2,7 +2,7 @@
 #include "analysis.h"
 #include "database.h"
 #include "journal_service.h"
-#include <QRegularExpression>
+#include "input.h"
 
 void allowed(bool ok)
 {
@@ -11,25 +11,9 @@ void allowed(bool ok)
 
 namespace
 {
-QString validLogin(const QJsonObject& request)
-{
-    QString login = request["login"].toString().trimmed().toLower();
-    static const QRegularExpression format("^[a-z0-9._-]{3,32}\\z");
-    check(format.match(login).hasMatch(),
-          "Логин должен содержать 3–32 латинских буквы, цифры или символы . _ -");
-    return login;
-}
-
 bool passwordFits(const QString& password)
 {
-    return !password.contains(QChar(0)) && password.toUtf8().size() <= 72;
-}
-
-QString checkedPassword(const QString& password)
-{
-    check(password.size() >= 10 && !password.trimmed().isEmpty() && passwordFits(password),
-          "Укажите пароль от 10 символов, не длиннее 72 байт в UTF-8.");
-    return password;
+    return !password.isEmpty() && !password.contains(QChar(0)) && password.toUtf8().size() <= 72;
 }
 
 bool matches(Transaction& db, const QString& login, const QString& password)
@@ -39,13 +23,12 @@ bool matches(Transaction& db, const QString& login, const QString& password)
 
 void enroll(Transaction& db, const QJsonObject& request, bool move)
 {
-    QString code = field(request, "code", 32), group = field(request, "group");
-    static const QRegularExpression format("^[a-zA-Z0-9_-]{1,32}\\z");
-    check(format.match(code).hasMatch(), "Проверьте номер зачётной книжки.");
+    QString code = Input::studentCode(request["code"].toString());
+    QString group = Input::group(request["group"].toString());
     check(!db.one("activeGroup", {group}).isEmpty(), "Группа не найдена или в архиве.");
     if (move)
     {
-        QString from = field(request, "fromGroup");
+        QString from = Input::group(request["fromGroup"].toString());
         check(from != group, "Выберите другую группу.");
         check(!db.one("transfer", {code, group, from}).isEmpty(),
               "Студента нет в исходной группе. Обновите список перед переводом.");
@@ -54,7 +37,7 @@ void enroll(Transaction& db, const QJsonObject& request, bool move)
     }
     else
     {
-        db.query("student", {code, validLogin(request), group});
+        db.query("student", {code, Input::login(request["login"].toString()), group});
     }
     db.query("membership", {code, group});
     db.query("enroll", {code, group});
@@ -63,10 +46,11 @@ void enroll(Transaction& db, const QJsonObject& request, bool move)
 
 void createUser(Transaction& db, const QJsonObject& request, bool bulk)
 {
-    QString login = validLogin(request), role = request["role"].toString();
-    allowed(role == "student" || (!bulk && role == "teacher"));
-    db.query("addUser",
-             {login, field(request, "name", 120), checkedPassword(request["password"].toString()), role});
+    QString login = Input::login(request["login"].toString()), role = request["role"].toString();
+    allowed(role == "student" || (!bulk && (role == "teacher" || role == "admin")));
+    const QString name = Input::fullName(request["name"].toString());
+    const QString password = Input::password(request["password"].toString());
+    allowed(!db.one("addUser", {login, name, password, role}).isEmpty());
     if (role == "student")
     {
         enroll(db, request, false);
@@ -90,21 +74,22 @@ void requireFinals(Transaction& db, const QString& id, const QString& group)
 
 QJsonObject changeCourse(Transaction& db, const QString& operation, const QJsonObject& request)
 {
-    QString teacher = request["teacher"].toString();
+    QString teacher;
     if (operation != "closeCourse")
     {
+        teacher = Input::login(request["teacher"].toString());
         check(!db.one("teacher", {teacher}).isEmpty(), "Выберите действующего преподавателя.");
     }
     QString id = QString::number(request["course"].toInt());
     QString revokedLogin;
     if (operation == "addCourse")
     {
-        QString group = field(request, "group"), control = request["control"].toString();
+        QString group = Input::group(request["group"].toString()), control = request["control"].toString();
         int year = request["year"].toInt(), term = request["term"].toInt();
         check(!db.one("activeGroup", {group}).isEmpty() && (control == "pass" || control == "exam") &&
                   year >= 2000 && year <= 2100 && term >= 1 && term <= 12,
               "Проверьте группу, год, семестр и форму контроля.");
-        id = db.one(operation, {field(request, "subject"), group, QString::number(year),
+        id = db.one(operation, {Input::subject(request["subject"].toString()), group, QString::number(year),
                                 QString::number(term), control, teacher});
         db.query("enrollAll", {id, group});
     }
@@ -155,12 +140,12 @@ QJsonObject admin(Transaction& db, const QString& operation, const QJsonObject& 
     }
     else if (operation == "setEnabled" || operation == "unlock" || operation == "resetPassword")
     {
-        QString target = validLogin(request);
+        QString target = Input::login(request["login"].toString());
         QJsonObject user = readObject(db.one("account", {target}));
         allowed(!user.empty() && user["role"] != "admin");
         if (operation == "resetPassword")
         {
-            db.query("password", {target, checkedPassword(request["password"].toString()), "true"});
+            db.query("password", {target, Input::password(request["password"].toString()), "true"});
         }
         else if (operation == "unlock")
         {
@@ -177,7 +162,8 @@ QJsonObject admin(Transaction& db, const QString& operation, const QJsonObject& 
     }
     else if (operation == "addGroup" || operation == "archive" || operation == "addSubject")
     {
-        QString name = field(request, operation == "addSubject" ? "subject" : "group");
+        QString name = operation == "addSubject" ? Input::subject(request["subject"].toString())
+                                                 : Input::group(request["group"].toString());
         QString result = db.one(operation, {name});
         if (operation == "archive")
         {
@@ -208,13 +194,13 @@ QJsonObject Service::call(const QString& operation, const QJsonObject& request)
     }
     if (operation == "setup" || operation == "login")
     {
-        QString user = validLogin(request);
+        QString user = Input::login(request["login"].toString());
         QString password = request["password"].toString();
         db.query("actor", {user, ""});
         if (operation == "setup")
         {
             check(db.one("needs") == "t", "Администратор уже создан.");
-            db.query("addUser", {user, field(request, "name", 120), checkedPassword(password), "admin"});
+            db.query("setupAdmin", {user, Input::fullName(request["name"].toString()), Input::password(password)});
         }
         QJsonObject record = readObject(db.one("account", {user}));
         if (!record["enabled"].toBool() || record["locked"].toBool() || !matches(db, user, password))
@@ -254,7 +240,7 @@ QJsonObject Service::call(const QString& operation, const QJsonObject& request)
         QString next = request["password"].toString();
         check(matches(db, login, request["oldPassword"].toString()) && next != request["oldPassword"].toString(),
               "Проверьте текущий пароль и укажите другой новый пароль.");
-        QString changed = db.one("password", {login, checkedPassword(next), "false"});
+        QString changed = db.one("password", {login, Input::password(next), "false"});
         db.audit(operation, {});
         QJsonObject result = db.commit();
         version = changed;

@@ -89,7 +89,7 @@ case "${1:-}" in
     up)
         [[ ! -e "$state/recovery-in-progress" ]] || fail "Восстановление не завершено. Проверьте копию на чистом сервере."
         address
-        if [[ "$(docker image inspect -f '{{.Id}}' gradeforecast-srv:3.2.2 2>/dev/null || true)" != "$(cat server.id)" ||
+        if [[ "$(docker image inspect -f '{{.Id}}' gradeforecast-srv:deb 2>/dev/null || true)" != "$(cat server.id)" ||
               "$(docker image inspect -f '{{.Id}}' gradeforecast-pg:17 2>/dev/null || true)" != "$(cat postgres.id)" ]]; then
             docker load -i images.tar.gz
         fi

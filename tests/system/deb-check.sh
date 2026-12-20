@@ -3,15 +3,16 @@ set -Eeuo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/require-vm.sh"
 (cd dist && sha256sum -c SHA256SUMS)
 sudo dpkg -i dist/GradeForecast.deb dist/GradeForecast-Server.deb
-test "$(dpkg-deb -f dist/GradeForecast.deb Version)" = 3.2.2-1
-test "$(dpkg-deb -f dist/GradeForecast-Server.deb Version)" = 3.2.2-1
+build_stamp=$(dpkg-deb -f dist/GradeForecast.deb Version)
+[[ "$build_stamp" =~ ^[0-9]{14}$ ]]
+test "$(dpkg-deb -f dist/GradeForecast-Server.deb Version)" = "$build_stamp"
 desktop-file-validate /usr/share/applications/gradeforecast*.desktop
 helper=/usr/lib/gradeforecast-server/control
 state=/var/lib/gradeforecast
 sudo systemd-analyze verify gradeforecast.service
 if "$helper" code || sudo "$helper" start 0.0.0.0; then exit 1; fi
 trap 'xdotool search --onlyvisible --name . getwindowname %@ || true; sudo journalctl -u gradeforecast -n 40 --no-pager; sudo docker ps -a' ERR
-sudo docker image rm gradeforecast-srv:3.2.2 gradeforecast-pg:17
+sudo docker image rm gradeforecast-srv:deb gradeforecast-pg:17
 sudo "$helper" start 127.0.0.1
 systemctl is-enabled gradeforecast
 systemctl is-active gradeforecast
@@ -48,7 +49,7 @@ gradeforecast &
 pid=$!
 wait_window 'Создание администратора'
 password=$(openssl rand -hex 18)
-for field in supervisor administrator "$password" "$password"; do
+for field in supervisor "Test administrator" "$password" "$password"; do
     xdotool type --clearmodifiers --delay 15 "$field"
     xdotool key Tab
 done

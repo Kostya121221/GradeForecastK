@@ -1,4 +1,5 @@
 #include "academic.h"
+#include "input.h"
 #include "report_export.h"
 #include <algorithm>
 #include <stdexcept>
@@ -539,9 +540,8 @@ void Academic::addLesson()
     QDateEdit* date = new QDateEdit(asOf);
     date->setCalendarPopup(true);
     date->setMaximumDate(asOf);
-    QComboBox* type = choice({"Лекция", "Практика", "Лабораторная", "Консультация", "Другое"});
+    QComboBox* type = choice(Input::lessonTypes());
     QLineEdit* topic = new QLineEdit;
-    topic->setMaxLength(128);
     form->addRow("Дата", date);
     form->addRow("Вид", type);
     form->addRow("Тема", topic);
@@ -550,7 +550,7 @@ void Academic::addLesson()
     {
         updateData("addLesson", {{"date", date->date().toString(Qt::ISODate)},
                                  {"type", type->currentText()},
-                                 {"topic", topic->text().trimmed()}});
+                                 {"topic", Input::topic(topic->text())}});
     });
 }
 

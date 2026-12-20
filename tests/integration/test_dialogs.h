@@ -1,5 +1,53 @@
 bool guiCheck=false;
 
+void checkAdminForm(QWidget& admin, QWidget& teacher, QWidget& student, Client& client)
+{
+    auto findButton = [](QWidget& window) -> QPushButton* {
+        for (auto button : window.findChildren<QPushButton*>())
+            if (button->text() == "Добавить администратора") return button;
+        return nullptr;
+    };
+    auto button = findButton(admin);
+    check(button && !findButton(teacher) && !findButton(student), "Неверная доступность кнопки администратора");
+    const auto before = client.call("directory")["users"].toArray();
+    int stage = 0, ticks = 0;
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, [&] {
+        if (++ticks > 200) std::_Exit(1);
+        auto dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        if (auto warning = qobject_cast<QMessageBox*>(dialog)) {
+            if (stage == 1 && warning->text().contains("ФИО")) stage = 2;
+            else if (stage == 3 && warning->text().contains("Логин")) stage = 4;
+            else if (stage == 5 && warning->standardButtons().testFlag(QMessageBox::No)) {
+                stage = 6;
+                warning->button(QMessageBox::No)->click();
+                return;
+            } else stage = -1;
+            warning->reject();
+            return;
+        }
+        auto fields = dialog->findChildren<QLineEdit*>();
+        auto buttons = dialog->findChild<QDialogButtonBox*>();
+        if (fields.size() != 3 || !buttons || stage < 0 || stage == 6) {
+            dialog->reject();
+            return;
+        }
+        fields[0]->setText(stage == 0 ? "123" : "Миронов Иван");
+        fields[1]->setText(stage == 2 ? "bad.." : "mironov");
+        fields[2]->setText(secret());
+        ++stage;
+        QTimer::singleShot(0, buttons->button(QDialogButtonBox::Save), &QPushButton::click);
+    });
+    guiCheck = true;
+    driver.start(30);
+    button->click();
+    driver.stop();
+    guiCheck = false;
+    check(stage == 6 && client.call("directory")["users"].toArray() == before,
+          "Проверка полей или отмена создания администратора не сработала");
+}
+
 void exportDialog(QWidget& w,bool works,QString name,QString outcome) {
     guiCheck=true;
     w.show();

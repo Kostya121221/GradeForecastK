@@ -1,6 +1,6 @@
 #include "analysis.h"
 #include "course_rules.h"
-#include <QRegularExpression>
+#include "input.h"
 #include <QSet>
 #include <QStringList>
 
@@ -10,15 +10,6 @@ void check(bool valid, const char* message)
     {
         throw std::invalid_argument(message);
     }
-}
-
-QString field(const QJsonObject& data, const QString& key, int limit)
-{
-    QString text = data[key].toString().trimmed();
-    static const QRegularExpression invalidChars("[\\p{C}\\p{Zl}\\p{Zp}]|^[=+@-]");
-    check(!text.isEmpty() && text.size() <= limit && !text.contains(invalidChars),
-          "Проверьте заполнение полей и специальные символы.");
-    return text;
 }
 
 QJsonObject checkedPlan(const QJsonObject& plan, bool exam)
@@ -41,8 +32,9 @@ QJsonObject checkedPlan(const QJsonObject& plan, bool exam)
     for (QJsonValue item : input)
     {
         QJsonObject work = item.toObject();
-        QString name = field(work, "name", 120);
-        QString type = field(work, "type");
+        QString name = Input::workName(work["name"].toString());
+        QString type = work["type"].toString();
+        check(Input::workTypes().contains(type), "Выберите вид работы из списка.");
         check(exam || type.compare("Экзамен", Qt::CaseInsensitive) != 0,
               "Для зачёта выберите другой тип работы.");
         check(!names.contains(name.toCaseFolded()), "Название работы повторяется.");

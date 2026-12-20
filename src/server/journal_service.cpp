@@ -1,5 +1,6 @@
 #include "journal_service.h"
 #include "analysis.h"
+#include "input.h"
 #include "database.h"
 #include "service.h"
 #include <QSet>
@@ -51,7 +52,7 @@ QJsonArray saveAttendance(Transaction& db, const QString& id, const QJsonArray& 
     for (QJsonValue item : changes)
     {
         QJsonObject entry = item.toObject();
-        QString code = field(entry, "code", 32);
+        QString code = Input::studentCode(entry["code"].toString());
         QJsonObject before = findStudent(rows, code);
         QJsonArray marks = entry["attendance"].toArray();
         check(!seen.contains(code) && marks.size() == lessonCount, "Проверьте список студентов и занятий.");
@@ -106,9 +107,10 @@ QJsonObject addLesson(Transaction& db, const QString& id, const QJsonArray& less
         date.isValid() && date.toString(Qt::ISODate) == request["date"].toString() &&
             date <= QDate::currentDate() && lessons.size() < 300,
         "Для учёта посещаемости укажите дату уже проведённого занятия. В журнале допускается до 300 занятий.");
-    QJsonObject lesson{{"date", request["date"]},
-                       {"type", field(request, "type")},
-                       {"topic", field(request, "topic", 160)}};
+    QString type = request["type"].toString();
+    check(Input::lessonTypes().contains(type), "Выберите вид занятия из списка.");
+    QJsonObject lesson{{"date", request["date"]}, {"type", type},
+                       {"topic", Input::topic(request["topic"].toString())}};
     check(!lessons.contains(lesson), "Такое занятие уже есть.");
     db.query("lesson", {id, jsonText(lesson)});
     return lesson;
@@ -119,7 +121,7 @@ bool changeResult(Transaction& db, const QJsonObject& course, const QJsonArray& 
 {
     QString id = QString::number(course["id"].toInt());
     QJsonArray works = course["plan"].toObject()["works"].toArray();
-    QString code = field(request, "code", 32);
+    QString code = Input::studentCode(request["code"].toString());
     QJsonObject row = findStudent(rows, code);
     detail["code"] = code;
     if (operation == "saveScores")

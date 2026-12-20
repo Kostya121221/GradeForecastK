@@ -17,6 +17,7 @@ CREATE TABLE accounts (
  login text PRIMARY KEY CHECK(login ~ '^[a-z0-9._-]{3,32}$'),
  name text NOT NULL CHECK(length(name) BETWEEN 1 AND 120),
  role text NOT NULL CHECK(role IN ('admin','teacher','student')),
+ initial_admin boolean NOT NULL DEFAULT false CHECK(NOT initial_admin OR role='admin'),
  hash text NOT NULL,
  enabled boolean NOT NULL DEFAULT true,
  reset boolean NOT NULL DEFAULT true,
@@ -24,7 +25,7 @@ CREATE TABLE accounts (
  locked timestamptz,
  version bigint NOT NULL DEFAULT 1
 );
-CREATE UNIQUE INDEX one_admin ON accounts(role) WHERE role='admin';
+CREATE UNIQUE INDEX one_setup ON accounts(initial_admin) WHERE initial_admin;
 CREATE TABLE groups(name text PRIMARY KEY, archived boolean NOT NULL DEFAULT false);
 CREATE TABLE subjects(name text PRIMARY KEY);
 CREATE TABLE students (

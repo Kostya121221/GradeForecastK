@@ -34,7 +34,7 @@ launch() {
     if [[ "$2" == */open.sh ]]; then
         password="$(openssl rand -hex 18)"
         xdotool windowfocus --sync "$id"
-        for field in supervisor administrator "$password" "$password"; do
+        for field in supervisor "Test administrator" "$password" "$password"; do
             xdotool type --clearmodifiers --delay 25 "$field"
             xdotool key --clearmodifiers Tab
         done

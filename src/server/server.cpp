@@ -66,7 +66,8 @@ bool valid(const QJsonValue& value, int depth = 0)
     }
     if (value.isString())
     {
-        return !value.toString().contains(QChar::Null);
+        const QString text = value.toString();
+        return text.isValidUtf16() && !text.contains(QChar::Null);
     }
     if (value.isArray())
     {

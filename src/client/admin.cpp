@@ -1,4 +1,5 @@
 #include "client.h"
+#include "input.h"
 
 #include <QComboBox>
 #include <QDate>
@@ -17,7 +18,6 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QSet>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -72,6 +72,7 @@ QString description(const QString& key)
                                               {"finalize", "Утверждение итога"},
                                               {"unfinalize", "Отмена утверждения"},
                                               {"export", "Выгрузка отчёта"},
+                                              {"admin", "Администратор"},
                                               {"teacher", "Преподаватель"},
                                               {"student", "Студент"},
                                               {"students", "Студенты"},
@@ -170,10 +171,9 @@ struct Form : QDialog
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     }
 
-    QLineEdit* edit(const QString& title, int limit = 120, bool secret = false)
+    QLineEdit* edit(const QString& title, bool secret = false)
     {
         QLineEdit* line = new QLineEdit;
-        line->setMaxLength(limit);
         if (secret)
         {
             line->setEchoMode(QLineEdit::Password);
@@ -223,22 +223,17 @@ struct Form : QDialog
     }
 };
 
-void accountValid(const QJsonObject& user)
+QJsonObject account(const QString& role, const QString& name, const QString& login,
+                    const QString& password, const QString& code = {}, const QString& group = {})
 {
-    static const QRegularExpression login("^[a-z0-9._-]{3,32}$");
-    static const QRegularExpression code("^[a-zA-Z0-9_-]{1,32}$");
-    require(login.match(field(user, "login")).hasMatch(),
-            "Логин должен содержать от 3 до 32 строчных латинских букв, цифр или знаков . _ -");
-    const QString name = field(user, "name").trimmed();
-    require(!name.isEmpty() && name.size() <= 120, "Проверьте ФИО");
-    const QString pass = field(user, "password");
-    require(!pass.trimmed().isEmpty() && pass.size() >= 10 && pass.toUtf8().size() <= 72,
-            "Укажите временный пароль от 10 символов, не длиннее 72 байт в UTF-8");
-    if (user.value("role") == "student")
+    QJsonObject user{{"role", role}, {"name", Input::fullName(name)}, {"login", Input::login(login)},
+                     {"password", Input::password(password)}};
+    if (role == "student")
     {
-        require(code.match(field(user, "code")).hasMatch(), "Проверьте номер зачётной книжки");
-        require(!field(user, "group").isEmpty(), "Выберите учебную группу");
+        user["code"] = Input::studentCode(code);
+        user["group"] = Input::group(group);
     }
+    return user;
 }
 
 QStringList splitCsv(const QString& line)
@@ -363,7 +358,7 @@ class Admin final : public QTabWidget
     QJsonObject selectedUser() const
     {
         const QJsonObject user = selected(users, list("users"));
-        require(user.value("role") != "admin", "Для своей учётной записи используйте меню смены пароля");
+        require(user.value("role") != "admin", "Администратор меняет свой пароль в меню «Учётная запись». Управление другими администраторами недоступно.");
         return user;
     }
 
@@ -574,27 +569,34 @@ class Admin final : public QTabWidget
         }
     }
 
-    void createUser(bool student)
+    void createUser(const QString& newRole)
     {
-        Form form(this, student ? "Добавить студента" : "Добавить преподавателя");
+        const bool student = newRole == "student";
+        const bool admin = newRole == "admin";
+        Form form(this, admin ? "Добавить администратора" :
+                        student ? "Добавить студента" : "Добавить преподавателя");
         QLineEdit* name = form.edit("ФИО");
-        QLineEdit* login = form.edit("Логин", 32);
-        QLineEdit* password = form.edit("Временный пароль", 128, true);
-        password->setPlaceholderText("От 10 символов");
-        QLineEdit* code = student ? form.edit("Зачётная книжка", 32) : nullptr;
+        name->setPlaceholderText("Иванов Иван Иванович");
+        QLineEdit* login = form.edit("Логин");
+        login->setPlaceholderText("ivanov.i");
+        QLineEdit* password = form.edit("Временный пароль", true);
+        password->setPlaceholderText("От 10 символов, до 72 байт в UTF-8");
+        QLineEdit* code = student ? form.edit("Зачётная книжка") : nullptr;
         QComboBox* group = student ? form.choice("Группа", options("groups")) : nullptr;
+        if (student)
+        {
+            code->setPlaceholderText("A001");
+        }
         form.submit([&]
         {
-            QJsonObject user{{"login", login->text().trimmed()},
-                             {"name", name->text().trimmed()},
-                             {"role", student ? "student" : "teacher"},
-                             {"password", password->text()}};
-            if (student)
+            QJsonObject user = account(newRole, name->text(), login->text(), password->text(),
+                                       student ? code->text() : QString(),
+                                       student ? group->currentText() : QString());
+            if (admin && !confirm(QString("Предоставить права администратора пользователю %1 (%2)?")
+                                      .arg(field(user, "name"), field(user, "login"))))
             {
-                user.insert("code", code->text().trimmed());
-                user.insert("group", group->currentText());
+                return;
             }
-            accountValid(user);
             api.call("addUser", user);
         });
     }
@@ -658,11 +660,10 @@ class Admin final : public QTabWidget
                     }
                     const QStringList fields = splitCsv(text);
                     require(fields.size() == 5, "Ожидалось пять полей");
-                    const QString login = fields.at(0).trimmed(), name = fields.at(1).trimmed();
-                    const QString code = fields.at(2).trimmed(), group = fields.at(3).trimmed();
-                    QJsonObject user{{"login", login}, {"name", name},   {"role", "student"},
-                                     {"code", code},   {"group", group}, {"password", fields.at(4)}};
-                    accountValid(user);
+                    QJsonObject user = account("student", fields.at(1), fields.at(0), fields.at(4),
+                                               fields.at(2), fields.at(3));
+                    const QString login = field(user, "login"), name = field(user, "name");
+                    const QString code = field(user, "code"), group = field(user, "group");
                     require(activeGroups.contains(group), "Нет такой активной группы");
                     require(!logins.contains(login) && !codes.contains(code),
                             "Логин или зачётная книжка уже используются");
@@ -711,13 +712,12 @@ class Admin final : public QTabWidget
     {
         const QJsonObject user = selectedUser();
         Form form(this, "Сброс пароля — " + field(user, "login"));
-        QLineEdit* password = form.edit("Временный пароль", 128, true);
-        QLineEdit* repeat = form.edit("Повторите пароль", 128, true);
+        QLineEdit* password = form.edit("Временный пароль", true);
+        QLineEdit* repeat = form.edit("Повторите пароль", true);
         form.submit([&]
         {
-            require(password->text() == repeat->text() && password->text().size() >= 10 &&
-                        password->text().toUtf8().size() <= 72,
-                    "Пароли должны совпадать. Используйте от 10 символов и не более 72 байт в UTF-8.");
+            require(password->text() == repeat->text(), "Пароли не совпадают.");
+            Input::password(password->text());
             api.call("resetPassword", {{"login", user.value("login")}, {"password", password->text()}});
         });
     }
@@ -737,11 +737,11 @@ class Admin final : public QTabWidget
     {
         Form form(this, group ? "Добавить группу" : "Добавить дисциплину");
         QLineEdit* name = form.edit("Название");
+        name->setPlaceholderText(group ? "АБ-521" : "Криптография");
         form.submit([&]
         {
-            require(!name->text().trimmed().isEmpty(), "Заполните название");
-            api.call(group ? "addGroup" : "addSubject",
-                     {{group ? "group" : "subject", name->text().trimmed()}});
+            const QString value = group ? Input::group(name->text()) : Input::subject(name->text());
+            api.call(group ? "addGroup" : "addSubject", {{group ? "group" : "subject", value}});
         });
     }
 
@@ -829,8 +829,9 @@ class Admin final : public QTabWidget
     explicit Admin(Client& client) : api(client)
     {
         users = page("Пользователи", {"ФИО", "Логин", "Роль", "Группа", "Зачётная книжка", "Учётная запись"},
-                     {{"Добавить студента", [this] { createUser(true); }},
-                      {"Добавить преподавателя", [this] { createUser(false); }},
+                     {{"Добавить студента", [this] { createUser("student"); }},
+                      {"Добавить преподавателя", [this] { createUser("teacher"); }},
+                      {"Добавить администратора", [this] { createUser("admin"); }},
                       {"Импорт CSV", [this] { importStudents(); }},
                       {"Перевести в группу", [this] { changeGroup(); }},
                       {"Сбросить пароль", [this] { setPassword(); }},

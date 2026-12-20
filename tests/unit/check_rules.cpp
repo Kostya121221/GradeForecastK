@@ -1,4 +1,5 @@
 #include "analysis.h"
+#include "input.h"
 #include "course_rules.h"
 #include <iostream>
 
@@ -24,8 +25,50 @@ void rejected(F fn) {
 }
 }
 
+void checkInputs()
+{
+    check(Input::fullName("  Петрова-Соколова   Анна  ") == "Петрова-Соколова Анна", "Пробелы в ФИО");
+    for (QString name : {"О’Нил Анна", "Иванов И.И.", "Иванов И. И.", "D'Angelo Marco", "Ёлкин Пётр"})
+        check(Input::fullName(name) == name, "Корректное ФИО");
+    for (QString name : {"", "Иванов", "Иванов 23", "Ивaнов Иван", "Иванов И..", "Иванов -Иван",
+                         "Пётр\tИванов", "А А", "Иванов 👾", "Иванов Анна--Мария", "Пётр\nИванов"})
+        rejected([&]{ Input::fullName(name); });
+    rejected([]{ Input::fullName("Сидоров " + QString(113, 'x')); });
+    check(Input::login("  Ivan.IV-2_5 ") == "ivan.iv-2_5", "Регистр логина");
+    check(Input::login(QString(32, 'z')).size() == 32, "Предельный логин");
+    for (QString value : {".._", "123", "ab", "ab.", "a..b", "имя", "ab c", "abc\n", "-abc", "A_-1"})
+        rejected([&]{ Input::login(value); });
+    rejected([]{ Input::login(QString(33, 'a')); });
+    check(Input::studentCode("A-01_2") == "A-01_2", "Номер зачётной книжки");
+    for (QString code : {"", "_", "ABC", "A 1", "A1-", "А001", "0--1"})
+        rejected([&]{ Input::studentCode(code); });
+    check(Input::group(" АБ-521 ") == "АБ-521", "Название группы");
+    for (QString group : {"...", "АБ--5", "=5", "АБ\n521", "Группа!"})
+        rejected([&]{ Input::group(group); });
+    check(Input::subject("Программирование на C++") == "Программирование на C++", "Название курса");
+    check(Input::workName("ЛР  1") == "ЛР  1", "Внутренние пробелы в названии");
+    check(Input::topic("TCP/IP (IPv6)") == "TCP/IP (IPv6)", "Тема занятия");
+    for (QString value : {"", "=SUM(A1)", "@test", "<b>Тема</b>", "123", "Тема\t1", "🙂"})
+    {
+        rejected([&]{ Input::topic(value); });
+        rejected([&]{ Input::subject(value); });
+        rejected([&]{ Input::workName(value); });
+    }
+    rejected([]{ Input::subject(QString(101, 'a')); });
+    rejected([]{ Input::topic(QString(161, 'a')); });
+    rejected([]{ Input::workName(QString(121, 'a')); });
+    check(Input::password(QString(36, QChar(0x0410))).toUtf8().size() == 72, "Граница пароля");
+    rejected([]{ Input::password(QString(37, QChar(0x0410))); });
+    rejected([]{ Input::password("     short     "); });
+    rejected([]{ Input::password("0123456789\n"); });
+    auto bad = work(1, 10);
+    bad["type"] = "Лишний тип";
+    rejected([&]{ assess({bad}, {result(1)}); });
+}
+
 int main() {
     try {
+        checkInputs();
         QString yesterday=QDate::currentDate().addDays(-1).toString(Qt::ISODate);
         QJsonObject pending{{"state","pending"},{"points",QJsonValue::Null}};
         QJsonObject submitted{{"state","submitted"},{"points",QJsonValue::Null}};

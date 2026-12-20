@@ -1,5 +1,6 @@
 #include "client.h"
 #include "profiles.h"
+#include "input.h"
 #include <QtWidgets>
 #include <sys/stat.h>
 
@@ -33,7 +34,6 @@ QLineEdit* secret(QFormLayout& form, const QString& label)
 {
     QLineEdit* field = new QLineEdit;
     field->setEchoMode(QLineEdit::Password);
-    field->setMaxLength(128);
     form.addRow(label, field);
     return field;
 }
@@ -66,6 +66,11 @@ bool change(Client& api, QWidget* parent, const QString& initial = {})
             if (next->text() != confirm->text())
             {
                 throw std::invalid_argument("Пароли не совпадают.");
+            }
+            Input::password(next->text());
+            if (old->text() == next->text())
+            {
+                throw std::invalid_argument("Новый пароль должен отличаться от текущего.");
             }
             api.call("changePassword", {{"oldPassword", old->text()}, {"password", next->text()}});
             return true;
@@ -121,10 +126,12 @@ QJsonObject signIn(Client& api, Profiles* profiles, bool& retry)
         form.addRow(new QLabel(qEnvironmentVariable("GF_URL").toHtmlEscaped()));
     }
     QLineEdit* login = new QLineEdit;
+    login->setPlaceholderText("ivanov.i");
     form.addRow("Логин", login);
     QLineEdit* name = first ? new QLineEdit : nullptr;
     if (first)
     {
+        name->setPlaceholderText("Иванов Иван Иванович");
         form.addRow("ФИО", name);
     }
     QLineEdit* password = secret(form, "Пароль");
@@ -132,7 +139,7 @@ QJsonObject signIn(Client& api, Profiles* profiles, bool& retry)
     QLineEdit* code = first ? secret(form, "Код настройки") : nullptr;
     if (first)
     {
-        form.addRow(new QLabel("Получите код у владельца сервера."));
+        form.addRow(new QLabel("Пароль от 10 символов, до 72 байт в UTF-8.\nПолучите код у владельца сервера."));
     }
     buttons(dialog, form, first ? "Создать администратора" : "Войти");
     login->setFocus();
@@ -140,15 +147,25 @@ QJsonObject signIn(Client& api, Profiles* profiles, bool& retry)
     {
         try
         {
-            QJsonObject args{{"login", login->text()}, {"password", password->text()}};
+            QJsonObject args{{"login", Input::login(login->text())}, {"password", password->text()}};
+            if (password->text().isEmpty() || password->text().toUtf8().size() > 72)
+            {
+                throw std::invalid_argument("Введите пароль длиной до 72 байт в UTF-8.");
+            }
             if (first)
             {
                 if (confirm->text() != password->text())
                 {
                     throw std::invalid_argument("Пароли не совпадают.");
                 }
-                args["setupCode"] = code->text().trimmed();
-                args["name"] = name->text();
+                args["name"] = Input::fullName(name->text());
+                Input::password(password->text());
+                QString setupCode = code->text().trimmed();
+                if (setupCode.toUtf8().size() < 16 || setupCode.toUtf8().size() > 256)
+                {
+                    throw std::invalid_argument("Скопируйте код первого входа из панели сервера.");
+                }
+                args["setupCode"] = setupCode;
             }
             QJsonObject user = api.call(first ? "setup" : "login", args);
             if (!user["ok"].toBool())

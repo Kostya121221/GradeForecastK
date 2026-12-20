@@ -94,10 +94,17 @@ Obj plan() {
 }
 void create(Client& admin,Client& teacher,Client& student,const Obj& secrets) {
     phase="первичная настройка";
-    Obj setup{{"login","admin"},{"password",secrets["admin"]},{"name","Администратор"},{"setupCode",secret()}};
+    Obj setup{{"login","admin"},{"password",secrets["admin"]},{"name","Иванов Иван"},{"setupCode",secret()}};
     denied(admin,"setup",setup);
     setup["setupCode"]=QString::fromUtf8(readFile(qEnvironmentVariable("GF_SETUP_CODE_FILE")).trimmed());
+    Obj invalidSetup=setup;
+    invalidSetup["name"]="123";
+    denied(admin,"setup",invalidSetup);
     check(admin.call("setup",setup)["ok"].toBool(),"Не удалось создать администратора");
+    Client guest;
+    setup["login"]="repeated";
+    denied(guest,"setup",setup);
+    check(!guest.call("needsSetup")["needsSetup"].toBool(),"Первичная настройка открылась повторно");
     phase="справочники и зачисление";
     admin.call("addGroup",{{"group","АБ-521"}});
     admin.call("addGroup",{{"group","АБ-522"}});
@@ -130,10 +137,54 @@ void create(Client& admin,Client& teacher,Client& student,const Obj& secrets) {
     denied(student,"sessions");
     check(admin.call("sessions")["users"].toArray().contains("teacher"),"Нет сеанса преподавателя");
     denied(teacher,"addUser",alice);
-    phase="план и контроль версий";
+    phase="добавление второго администратора";
+    Obj second{{"role","admin"},{"login","Second.Admin"},{"name","Соколова Анна-Мария"},{"password",secret()}};
+    denied(guest,"addUser",second);
+    denied(student,"addUser",second);
+    denied(teacher,"addUser",second);
+    denied(admin,"import",{{"rows",Arr{second}}});
+    for (QString name : {"123", "Тест", "Иванов Иван1", "Иванов <Иван>"}) {
+        Obj bad=second;
+        bad["name"]=name;
+        denied(admin,"addUser",bad);
+    }
+    for (QString value : {"...", "a__b", "иванов", "test."}) {
+        Obj bad=second;
+        bad["login"]=value;
+        denied(admin,"addUser",bad);
+    }
+    denied(admin,"addGroup",{{"group","АБ--521"}});
+    denied(admin,"addSubject",{{"subject","=Текст"}});
+    Obj validStudent=alice;
+    validStudent["login"]="csvtest";
+    validStudent["code"]="C555";
+    Obj badStudent=validStudent;
+    badStudent["login"]="csvbad";
+    badStudent["code"]="---";
+    denied(admin,"import",{{"rows",Arr{validStudent,badStudent}}});
+    check(admin.call("directory")["users"].toArray().size()==5,"Часть ошибочного импорта записалась");
+    admin.call("addUser",second);
+    second["login"]="second.admin";
+    denied(admin,"addUser",second);
+    Client another;
+    auto firstLogin=another.call("login",{{"login","second.admin"},{"password",second["password"]}});
+    check(firstLogin["role"]=="admin" && firstLogin["reset"].toBool(),"Нет смены временного пароля");
+    denied(another,"directory");
+    Obj third=second;
+    third["login"]="third.admin";
+    denied(another,"addUser",third);
+    another.call("changePassword",{{"oldPassword",second["password"]},{"password",secrets["second"]}});
+    check(another.call("directory")["users"].toArray().size()==6,"Нет доступа у второго администратора");
+    denied(another,"setEnabled",{{"login","admin"},{"enabled",false}});
+    denied(admin,"resetPassword",{{"login","second.admin"},{"password",secret()}});
+    another.call("logout");
+    phase="план и проверка изменений журнала";
     auto p=request(teacher,id,{{"plan",plan()}});
     denied(student,"savePlan",p);
     denied(admin,"savePlan",p);
+    auto invalidPlan=plan();
+    invalidPlan["works"]=Arr{work("=Сумма",40,true)};
+    denied(teacher,"savePlan",request(teacher,id,{{"plan",invalidPlan}}));
     teacher.call("savePlan",p);
     denied(teacher,"savePlan",p);
     auto same=request(teacher,id,{{"plan",plan()}});
@@ -154,6 +205,9 @@ void create(Client& admin,Client& teacher,Client& student,const Obj& secrets) {
     check(record(journal(teacher,id),"A002")["final"].toInt()==5,"Неверная итоговая оценка");
     teacher.call("unfinalize",request(teacher,id,{{"code","A002"}}));
     phase="посещаемость";
+    const auto today=QDate::currentDate().toString(Qt::ISODate);
+    denied(teacher,"addLesson",request(teacher,id,{{"date",today},{"topic","=A1"},{"type","Лекция"}}));
+    denied(teacher,"addLesson",request(teacher,id,{{"date",today},{"topic","Тема"},{"type","Произвольный"}}));
     teacher.call("addLesson",request(teacher,id,{{"date",QDate::currentDate().addDays(-1).toString(Qt::ISODate)},
                                                 {"topic","Защита данных"},{"type","Лекция"}}));
     Arr visits{Obj{{"code","A001"},{"attendance",Arr{"present"}}},Obj{{"code","A002"},{"attendance",Arr{"excused"}}}};
@@ -241,8 +295,8 @@ void checkAll(QString mode,Client& admin,Client& teacher,Client& student,const O
     check(scores.size()==3 && scores.at(1).toObject()["points"].toInt(-1)==0 &&
           scores.at(2).toObject()["points"].isNull(),"Смешаны нулевая оценка и отсутствие проверки");
     auto directory=admin.call("directory");
-    check(directory["users"].toArray().size()==5 && !directory["audit"].toArray().isEmpty(),"Ошибка аудита");
-    for(auto key:{"admin","teacher","alice"})
+    check(directory["users"].toArray().size()==6 && !directory["audit"].toArray().isEmpty(),"Ошибка аудита");
+    for(auto key:{"admin","teacher","alice","second"})
         check(!QJsonDocument(directory).toJson().contains(secrets[key].toString().toUtf8()),"Пароль попал в справочник");
     phase="окна трёх ролей";
     std::unique_ptr<QWidget> a(adminPanel(admin)),t(academic(teacher,"teacher")),s(academic(student,"student"));
@@ -253,6 +307,7 @@ void checkAll(QString mode,Client& admin,Client& teacher,Client& student,const O
         check(window->isVisible() && !window->grab().isNull(),"Окно не отображается");
         window->hide();
     }
+    checkAdminForm(*a,*t,*s,admin);
     phase=mode;
     for (QString kind:{"students","works","risk"})
         teacher.call("export",request(teacher,id,{{"kind",kind}}));
@@ -341,13 +396,17 @@ int main(int argc,char** argv) {
         Client admin,teacher,student;
         Obj passwords;
         if(mode=="seed") {
-            passwords={{"admin",secret()},{"teacher",secret()},{"alice",secret()}};
+            passwords={{"admin",secret()},{"teacher",secret()},{"alice",secret()},{"second",secret()}};
             writeFile("fixture.json",QJsonDocument(passwords).toJson());
             create(admin,teacher,student,passwords);
         } else {
             check(mode=="verify","Недопустимый этап проверки");
             phase="повторный вход";
             passwords=QJsonDocument::fromJson(readFile(path("fixture.json"))).object();
+            Client second;
+            login(second,"Second.Admin",passwords["second"].toString(),"admin");
+            check(second.call("directory")["users"].toArray().size()==6,"Пропали пользователи после перезапуска");
+            second.call("logout");
             login(admin,"admin",passwords["admin"].toString(),"admin");
             login(teacher,"teacher",passwords["teacher"].toString(),"teacher");
             login(student,"alice",passwords["alice"].toString(),"student");

@@ -4,6 +4,7 @@ umask 022
 cd "$(dirname "$(readlink -f "$0")")"
 [[ $(uname -m) == x86_64 ]] || { echo "Для сборки нужна Ubuntu x86-64."; exit 1; }
 mkdir -p ../dist
+build_stamp=$(date -u +%Y%m%d%H%M%S)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 client=$work/client
@@ -15,14 +16,14 @@ for root in "$client" "$server"; do
     mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
     chmod 755 "$root"
 done
-docker build --target client -f Dockerfile -t gradeforecast-client:3.2.2 ..
+docker build --target client -f Dockerfile -t gradeforecast-client:deb ..
 docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp \
-    --entrypoint /bin/bash gradeforecast-client:3.2.2 -s < bundle/bundle-client.sh | tar -xf - -C "$app"
+    --entrypoint /bin/bash gradeforecast-client:deb -s < bundle/bundle-client.sh | tar -xf - -C "$app"
 chmod -R u+rwX,go+rX "$app"
 install -m 755 deb/launch "$client/usr/bin/gradeforecast"
-cat > "$client/DEBIAN/control" <<'END'
+cat > "$client/DEBIAN/control" <<END
 Package: gradeforecast
-Version: 3.2.2-1
+Version: ${build_stamp}
 Architecture: amd64
 Maintainer: GradeForecast <gradeforecast@localhost>
 Depends: libc6 (>= 2.39)
@@ -41,14 +42,14 @@ Terminal=false
 Categories=Education;
 END
 dpkg-deb --root-owner-group -Zxz -z4 --build "$client" ../dist/GradeForecast.deb
-docker build --target server -f Dockerfile -t gradeforecast-srv:3.2.2 ..
+docker build --target server -f Dockerfile -t gradeforecast-srv:deb ..
 docker image inspect postgres:17-alpine >/dev/null 2>&1 || docker pull postgres:17-alpine
 docker tag postgres:17-alpine gradeforecast-pg:17
-docker image inspect -f '{{.Id}}' gradeforecast-srv:3.2.2 > "$srv/server.id"
+docker image inspect -f '{{.Id}}' gradeforecast-srv:deb > "$srv/server.id"
 docker image inspect -f '{{.Id}}' gradeforecast-pg:17 > "$srv/postgres.id"
-docker save gradeforecast-srv:3.2.2 gradeforecast-pg:17 | gzip -1 > "$srv/images.tar.gz"
+docker save gradeforecast-srv:deb gradeforecast-pg:17 | gzip -1 > "$srv/images.tar.gz"
 sed -e 's|\.\./database/|./|g' -e 's/image: postgres:17-alpine/image: gradeforecast-pg:17/' \
-    -e '/^  server:$/a\    image: gradeforecast-srv:3.2.2' \
+    -e '/^  server:$/a\    image: gradeforecast-srv:deb' \
     -e 's/restart: unless-stopped/restart: on-failure:5/' \
     -e '/^  test:/,/^networks:/ { /^networks:/!d; }' \
     -e '/^    build:/,/^      target: server/d' compose.yaml > "$srv/compose.yaml"
@@ -57,12 +58,12 @@ install -m 755 deb/control "$srv/control"
 install -m 700 deb/restore "$srv/restore"
 install -m 755 deb/postinst deb/prerm "$server/DEBIAN/"
 install -m 644 deb/gradeforecast.service "$server/usr/lib/systemd/system/"
-cat > "$server/DEBIAN/control" <<'END'
+cat > "$server/DEBIAN/control" <<END
 Package: gradeforecast-server
-Version: 3.2.2-1
+Version: ${build_stamp}
 Architecture: amd64
 Maintainer: GradeForecast <gradeforecast@localhost>
-Depends: gradeforecast (>= 3.2.2-1), systemd, pkexec, openssl, gpg, iproute2, adduser
+Depends: gradeforecast (= ${build_stamp}), systemd, pkexec, openssl, gpg, iproute2, adduser
 Recommends: docker-ce | docker.io, docker-compose-plugin | docker-compose-v2
 Section: education
 Priority: optional

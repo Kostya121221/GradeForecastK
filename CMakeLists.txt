@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(GradeForecast VERSION 3.2.2 LANGUAGES CXX)
+project(GradeForecast LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
 find_package(PostgreSQL REQUIRED)
 find_package(Threads REQUIRED)
 
-add_library(gf_rules_core STATIC src/core/course_rules.cpp src/core/analysis.cpp)
+add_library(gf_rules_core STATIC src/core/course_rules.cpp src/core/analysis.cpp src/core/input.cpp)
 target_include_directories(gf_rules_core PUBLIC src/core)
 target_link_libraries(gf_rules_core PUBLIC Qt6::Core)
 

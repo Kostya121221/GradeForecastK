@@ -22,9 +22,11 @@ db -c 'CREATE ROLE gf_app NOLOGIN'
 db < database/schema.sql
 db -v password="$password" <<'SQL'
 INSERT INTO gf.accounts(login,name,role,hash,reset) VALUES
-('admin','Администратор','admin',gf.crypt(:'password',gf.gen_salt('bf',11)),false),
+('admin','Иванов Иван','admin',gf.crypt(:'password',gf.gen_salt('bf',11)),false),
+('second','Петров Пётр','admin',gf.crypt(gen_random_uuid()::text,gf.gen_salt('bf',11)),true),
 ('teacher','Преподаватель','teacher','fixture',false),
 ('student','Студент','student','fixture',false);
+UPDATE gf.accounts SET initial_admin=true WHERE login='admin';
 INSERT INTO gf.groups(name) VALUES ('АБ-521');
 INSERT INTO gf.subjects VALUES ('Криптография');
 INSERT INTO gf.students VALUES ('A001','student','АБ-521');
@@ -48,5 +50,6 @@ printf '{"op":"login","args":{"login":"admin","password":"%s"}}' "$password" |
     jq -e '.result.ok and .result.role=="admin"' >/dev/null
 dbid=$(docker ps -q --filter label=com.docker.compose.project=gradeforecast_desktop --filter label=com.docker.compose.service=db)
 test "$(docker exec "$dbid" psql -U postgres -d gradeforecast -XAt -c "SELECT scores->0->>'points',final FROM gf.enrollments WHERE code='A001'")" = '30|4'
+test "$(docker exec "$dbid" psql -U postgres -d gradeforecast -XAt -c "SELECT count(*) FROM gf.accounts WHERE role='admin'")" = 2
 sudo "$base/control" stop
 echo "Восстановлены отдельный сервер, вход прежнего администратора, 30 баллов и оценка 4. Перезапись действующего журнала отклонена."
